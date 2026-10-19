@@ -462,7 +462,7 @@ async function loadFromDB() {
 }
 
 // ==========================================
-// TÍNH NĂNG ADMIN NÉN EXCEL SIÊU TỐC
+// TÍNH NĂNG ADMIN NÉN EXCEL SIÊU TỐC (ĐÃ FIX LỖI NHẦM CỘT MÃ HÀNG)
 // ==========================================
 function parseExcelToJSON(file, type) {
     return new Promise((resolve, reject) => {
@@ -493,18 +493,26 @@ function parseExcelToJSON(file, type) {
                     }
                 } 
                 else if (type === 'TON_TIEM' || type === 'TON_KHO') {
-                    let colCode = 0, colTon = 1; let startRow = 0;
-                    for(let j=0; j<Math.min(rows.length, 10); j++) {
-                         let r = rows[j]; if(!r) continue;
-                         for(let k=0; k<r.length; k++) {
-                             let val = (r[k]||'').toString().toLowerCase().trim();
-                             if(val.includes('mã')) { colCode = k; startRow = j; }
-                             if(val.includes('tồn kho') || val === 'tồn' || val === 'sl') { colTon = k; startRow = j; }
-                         }
+                    let colCode = 0, colTon = 1, startRow = 0;
+                    for (let j = 0; j < Math.min(rows.length, 10); j++) {
+                        let r = rows[j]; if (!r) continue;
+                        let foundCode = -1, foundTon = -1;
+                        for (let k = 0; k < r.length; k++) {
+                            let val = (r[k] || '').toString().toLowerCase().trim();
+                            if (['mã hàng', 'mã vật tư', 'mã sp', 'mã sản phẩm', 'mã', 'code', 'item code'].includes(val)) foundCode = k;
+                            if (['tồn kho', 'tồn', 'sl', 'số lượng', 'ton kho'].includes(val)) foundTon = k;
+                        }
+                        if (foundCode !== -1 && foundTon !== -1) {
+                            colCode = foundCode;
+                            colTon = foundTon;
+                            startRow = j;
+                            break; // Dừng ngay lập tức khi tìm thấy dòng tiêu đề
+                        }
                     }
                     for (let i = startRow + 1; i < rows.length; i++) {
-                        let c = (rows[i][colCode] || '').toString().trim();
-                        if (c) result[encodeFB(c)] = parseFloat(rows[i][colTon]) || 0;
+                        let r = rows[i]; if (!r) continue;
+                        let c = (r[colCode] || '').toString().trim();
+                        if (c) result[encodeFB(c)] = parseFloat(r[colTon]) || 0;
                     }
                 }
                 resolve(result);
@@ -613,7 +621,13 @@ async function pullData(type) {
 }
 
 function mergeDatasets() {
-  const allCodes = new Set([ ...Object.keys(dmvtTiem||{}), ...Object.keys(dmvtKho||{}), ...Object.keys(tonSV||{}) ]);
+  const allCodes = new Set([
+      ...Object.keys(dmvtTiem||{}),
+      ...Object.keys(dmvtKho||{}),
+      ...Object.keys(tonSV||{}),
+      ...Object.keys(tonKho||{}),
+      ...Object.keys(tonTiem||{})
+  ]);
   RAW_ITEMS = Array.from(allCodes).map(code => {
     const dt = dmvtTiem[code] || {}; const dk = dmvtKho[code] || {}; 
     return { 
