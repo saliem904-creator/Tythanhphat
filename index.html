@@ -68,12 +68,18 @@
   /* --- MAIN WORKSPACE --- */
   .workspace { flex: 1; display: flex; flex-direction: column; padding: 15px 20px; overflow-y: auto; }
   .table-card { border-radius: 8px; flex: 1; display: flex; flex-direction: column; overflow: hidden; background: #fff;}
-  .table-header { padding: 10px 15px; background: #fff; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(0,0,0,0.05);}
-  .header-left { display: flex; align-items: center; gap: 15px; }
-  .table-header strong { font-size: 14px; color: #000; text-transform: uppercase; margin-right: 10px; font-weight: 800;}
+  .table-header { padding: 10px 15px; background: #fff; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(0,0,0,0.05); flex-wrap: wrap; gap: 10px;}
+  .header-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .table-header strong { font-size: 14px; color: #000; text-transform: uppercase; font-weight: 800;}
   .selected-badge { background: #15803d; color: #fff; font-size: 12px; font-weight: 800; padding: 5px 12px; border-radius: 12px; display: none;}
-  .customer-input { width: 350px; padding: 6px 12px; border: 1px solid #ced4da; border-radius: 4px; font-size: 14px; font-weight: normal; color: #000; outline: none; background: #fff; transition: 0.2s;}
+  .customer-input { width: 280px; padding: 6px 12px; border: 1px solid #ced4da; border-radius: 4px; font-size: 14px; font-weight: normal; color: #000; outline: none; background: #fff; transition: 0.2s;}
   .customer-input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.1); }
+
+  /* --- SORT SELECTOR --- */
+  .sort-control { display: inline-flex; align-items: center; gap: 6px; background: #f8fafc; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
+  .sort-control label { font-size: 12px; font-weight: 700; color: #475569; white-space: nowrap; }
+  .sort-select { border: none; background: transparent; font-size: 12.5px; font-weight: 700; color: var(--primary); outline: none; cursor: pointer; }
+
   .table-container { overflow-y: auto; flex: 1; position: relative; background: #fff;}
   table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-size: 13.5px; table-layout: fixed; }
   th { position: sticky; top: 0; background: var(--bg-main); color: #000 !important; font-weight: 900 !important; padding: 10px; z-index: 10; font-size: 12.5px; text-transform: uppercase; border-bottom: 2px solid #cbd5e1; white-space: nowrap;}
@@ -240,6 +246,17 @@
       <div class="header-left">
           <strong>📋 CHI TIẾT ĐƠN HÀNG</strong>
           <input type="text" id="customerName" class="customer-input" placeholder="Ghi chú đơn hàng (Tên Khách Hàng)..." oninput="debounceProcess()">
+          
+          <div class="sort-control" title="Chọn cách sắp xếp danh sách hàng hóa">
+            <label for="sortModeSelect">🔃 Sắp xếp:</label>
+            <select id="sortModeSelect" class="sort-select" onchange="setSortMode(this.value)">
+              <option value="shelf">📍 Kệ & Tầng (Mặc định)</option>
+              <option value="order_asc">⬇️ Nhập trước trên - sau dưới</option>
+              <option value="order_desc">⬆️ Mới nhất lên đầu</option>
+              <option value="code_asc">🔤 Mã hàng (A → Z)</option>
+              <option value="qty_desc">🔢 Số lượng (Nhiều → Ít)</option>
+            </select>
+          </div>
       </div>
       
       <div style="display: flex; gap: 10px; align-items: center;">
@@ -308,7 +325,9 @@ let dmvtTiem = {}; let dmvtKho = {};
 let tonTiem = {}; let tonKho = {}; let tonSV = {};
 
 let saleMode = 'tiem';
+let sortMode = 'shelf'; // 'shelf' | 'order_asc' | 'order_desc' | 'code_asc' | 'qty_desc'
 let cartItems = [];
+let lastResults = [];
 let debounceTimer = null; let lastHighlightId = null; let lastCheckedIndex = null; let lastEscTime = 0; 
 let lastCloudUpdate = { dmvt: 0, tonkho: 0 };
 
@@ -317,6 +336,14 @@ const DB_NAME = 'WarehouseAppDB'; const DB_VERSION = 3; const STORE_NAME = 'data
 window.addEventListener('DOMContentLoaded', () => {
   let savedMode = localStorage.getItem('tcsh_mode');
   if(savedMode) setSaleMode(savedMode, false);
+
+  let savedSort = localStorage.getItem('tcsh_sort');
+  if(savedSort) {
+    sortMode = savedSort;
+    let sortSelect = document.getElementById('sortModeSelect');
+    if (sortSelect) sortSelect.value = savedSort;
+  }
+
   document.getElementById('customerName').value = localStorage.getItem('tcsh_customer') || '';
   let savedCart = localStorage.getItem('tcsh_cart');
   if(savedCart) { try { cartItems = JSON.parse(savedCart); } catch(e) { cartItems = []; } }
@@ -414,8 +441,15 @@ function updateSelectedCount() {
 
 function saveLocalState() {
   localStorage.setItem('tcsh_mode', saleMode);
+  localStorage.setItem('tcsh_sort', sortMode);
   localStorage.setItem('tcsh_customer', document.getElementById('customerName').value);
   localStorage.setItem('tcsh_cart', JSON.stringify(cartItems));
+}
+
+function setSortMode(mode) {
+  sortMode = mode;
+  saveLocalState();
+  processCart();
 }
 
 function clearCart() {
@@ -859,29 +893,45 @@ function processCart() {
 }
 
 function renderTableResults(results, outOfStockList) {
-  results.sort((a, b) => {
-    let getScore = (r) => {
-      let dec = (r.decision || '').toUpperCase(); let loc = (r.vitri || '').toUpperCase();
-      if (dec.includes('HẾT HÀNG') || dec.includes('KHÔNG TÌM THẤY')) return 10;
-      if (dec.includes('THIẾU HÀNG')) return 20;
-      if (saleMode === 'kho' && (dec.includes('LẤY TẠI TIỆM') || dec.includes('CHỈ CÒN TIỆM'))) return 30;
-      if (saleMode === 'tiem' && (dec.includes('LẤY KHO 2KM') || dec.includes('CHỈ CÒN KHO'))) return 30;
-      if (dec.includes('TIỆM') && dec.includes('KHO')) return 40;
-      if (!loc || loc.includes('CHƯA CÓ VỊ TRÍ') || loc === '0') return 70;
-      if (loc.includes('LINH')) return 50;
-      if (loc.includes('VIỆT') || loc.includes('VIET')) {
-          let nhom = (r.matchedObj && r.matchedObj.nhom ? r.matchedObj.nhom : '').toUpperCase(); let ten = (r.ten || '').toUpperCase(); let groupText = nhom + ' ' + ten; 
-          if (groupText.includes('RUỘT') || groupText.includes('RUOT')) return 61; if (groupText.includes('NHỚT') || groupText.includes('NHOT')) return 62; if (groupText.includes('VỎ') || groupText.includes('VÕ')) return 63; if (groupText.includes('MỦ ZIN') || groupText.includes('MU ZIN')) return 64; return 65;
-      }
-      return 69;
-    };
-    let scoreA = getScore(a); let scoreB = getScore(b);
-    if (scoreA !== scoreB) return scoreA - scoreB;
-    let getLocOwner = (loc) => { if (!loc) return '-'; let m = loc.match(/\(\s*(.*?)\s*\)/); return m ? m[1].toUpperCase().trim() : '-'; };
-    let ownerA = getLocOwner(a.vitri); let ownerB = getLocOwner(b.vitri);
-    if (ownerA !== ownerB) { if (ownerA === '-') return 1; if (ownerB === '-') return -1; return ownerA.localeCompare(ownerB); }
-    return (a.rank || 999999) - (b.rank || 999999);
-  });
+  if (sortMode === 'order_asc') {
+    // Giữ nguyên thứ tự nhập: món nhập trước ở trên, món mới gõ nối tiếp xuống dưới
+    results.sort((a, b) => a.originalIndex - b.originalIndex);
+  } else if (sortMode === 'order_desc') {
+    // Món mới nhất lên đầu
+    results.sort((a, b) => b.originalIndex - a.originalIndex);
+  } else if (sortMode === 'code_asc') {
+    // Sắp xếp theo Mã hàng (A -> Z)
+    results.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'vi', { numeric: true }));
+  } else if (sortMode === 'qty_desc') {
+    // Sắp xếp theo Số lượng (Nhiều -> Ít), bằng nhau thì theo thứ tự nhập
+    results.sort((a, b) => (b.qty - a.qty) || (a.originalIndex - b.originalIndex));
+  } else {
+    // Mặc định ('shelf'): Sắp xếp theo Kệ & Tầng như cũ
+    results.sort((a, b) => {
+      let getScore = (r) => {
+        let dec = (r.decision || '').toUpperCase(); let loc = (r.vitri || '').toUpperCase();
+        if (dec.includes('HẾT HÀNG') || dec.includes('KHÔNG TÌM THẤY')) return 10;
+        if (dec.includes('THIẾU HÀNG')) return 20;
+        if (saleMode === 'kho' && (dec.includes('LẤY TẠI TIỆM') || dec.includes('CHỈ CÒN TIỆM'))) return 30;
+        if (saleMode === 'tiem' && (dec.includes('LẤY KHO 2KM') || dec.includes('CHỈ CÒN KHO'))) return 30;
+        if (dec.includes('TIỆM') && dec.includes('KHO')) return 40;
+        if (!loc || loc.includes('CHƯA CÓ VỊ TRÍ') || loc === '0') return 70;
+        if (loc.includes('LINH')) return 50;
+        if (loc.includes('VIỆT') || loc.includes('VIET')) {
+            let nhom = (r.matchedObj && r.matchedObj.nhom ? r.matchedObj.nhom : '').toUpperCase(); let ten = (r.ten || '').toUpperCase(); let groupText = nhom + ' ' + ten; 
+            if (groupText.includes('RUỘT') || groupText.includes('RUOT')) return 61; if (groupText.includes('NHỚT') || groupText.includes('NHOT')) return 62; if (groupText.includes('VỎ') || groupText.includes('VÕ')) return 63; if (groupText.includes('MỦ ZIN') || groupText.includes('MU ZIN')) return 64; return 65;
+        }
+        return 69;
+      };
+      let scoreA = getScore(a); let scoreB = getScore(b);
+      if (scoreA !== scoreB) return scoreA - scoreB;
+      let getLocOwner = (loc) => { if (!loc) return '-'; let m = loc.match(/\(\s*(.*?)\s*\)/); return m ? m[1].toUpperCase().trim() : '-'; };
+      let ownerA = getLocOwner(a.vitri); let ownerB = getLocOwner(b.vitri);
+      if (ownerA !== ownerB) { if (ownerA === '-') return 1; if (ownerB === '-') return -1; return ownerA.localeCompare(ownerB); }
+      return (a.rank || 999999) - (b.rank || 999999);
+    });
+  }
+
   lastResults = results; let tbody = document.getElementById('resultBody'); tbody.innerHTML = '';
   results.forEach((r, idx) => {
     let dynamicStockCell = saleMode === 'tiem' ? `<td class="col-ton stock-num color-ton snap-data">${r.tiem_ton}</td>` : `<td class="col-ton stock-num color-ton snap-data">${r.kho_ton}</td>`;
